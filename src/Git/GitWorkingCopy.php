@@ -83,7 +83,7 @@ final class GitWorkingCopy
     {
         self::makeDir($destDir);
         $zipPath = $destDir . '/.export.zip';
-        $args = ['archive', '--format=zip', '-o', $zipPath, $tag];
+        $args = ['archive', '--format=zip', '-o', $zipPath, "refs/tags/{$tag}"];
         if ($this->prefix !== '') {
             $args[] = '--';
             $args[] = $this->prefix;
@@ -142,7 +142,9 @@ final class GitWorkingCopy
      */
     private static function git(array $args, string $cwd): string
     {
-        $process = new Process(['git', ...$args], cwd: $cwd, timeout: 120);
+        // core.fsmonitor names a program git runs on index reads; the repository's own
+        // config must not get to execute one just because its files are being listed.
+        $process = new Process(['git', '-c', 'core.fsmonitor=false', ...$args], cwd: $cwd, timeout: 120);
         try {
             $process->run();
         } catch (\Throwable $e) {

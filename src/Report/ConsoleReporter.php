@@ -6,6 +6,7 @@ namespace Jbrada\Semverdict\Report;
 
 use Jbrada\Semverdict\Audit\AuditReport;
 use Jbrada\Semverdict\Audit\Verdict;
+use Jbrada\Semverdict\Support\Text;
 use Symfony\Component\Console\Helper\Table;
 use Symfony\Component\Console\Output\OutputInterface;
 
@@ -17,8 +18,8 @@ class ConsoleReporter
         $table->setHeaders(['From', 'To', 'Actual', 'Required', 'Verdict']);
         foreach ($report->pairs as $pair) {
             $table->addRow([
-                $pair->fromVersion,
-                $pair->toVersion,
+                Text::forConsole($pair->fromVersion),
+                Text::forConsole($pair->toVersion),
                 $pair->actual->label(),
                 $pair->required?->label() ?? '—',
                 $this->colorize($pair->verdict),
@@ -40,18 +41,18 @@ class ConsoleReporter
                 continue;
             }
             $output->writeln('');
-            $output->writeln("<options=bold>{$pair->fromVersion} → {$pair->toVersion}</> [{$pair->verdict->value}]");
+            $output->writeln('<options=bold>' . Text::forConsole("{$pair->fromVersion} → {$pair->toVersion}") . "</> [{$pair->verdict->value}]");
             if ($pair->error !== null) {
-                $output->writeln("  <fg=red>{$pair->error}</>");
+                $output->writeln('  <fg=red>' . Text::forConsole($pair->error) . '</>');
             }
             foreach ($changes as $change) {
                 $output->writeln(sprintf(
                     '  %-5s %-9s %s %s — %s (%s)',
                     strtoupper($change['level']),
                     $change['context'],
-                    $change['location'],
-                    $change['target'],
-                    $change['reason'],
+                    Text::forConsole($change['location']),
+                    Text::forConsole($change['target']),
+                    Text::forConsole($change['reason']),
                     $change['code'],
                 ));
             }
@@ -59,7 +60,7 @@ class ConsoleReporter
 
         if ($report->skippedReleases !== []) {
             $output->writeln('');
-            $output->writeln('<comment>Skipped releases: ' . implode(', ', $report->skippedReleases) . '</comment>');
+            $output->writeln('<comment>Skipped releases: ' . Text::forConsole(implode(', ', $report->skippedReleases)) . '</comment>');
         }
 
         $summary = $report->summary();

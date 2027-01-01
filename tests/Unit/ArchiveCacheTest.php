@@ -141,6 +141,74 @@ class ArchiveCacheTest extends TestCase
         self::assertFileExists($root . '/registration.php');
     }
 
+    public function testCredentialsAreResolvedPerDistUrl(): void
+    {
+        $zipPath = $this->makeZip(['registration.php' => '<?php']);
+        $sent = [];
+        $cache = new ArchiveCache(
+            $this->workDir . '/cache',
+            static fn (string $url): ?string => str_starts_with($url, 'https://repo.example/') ? 'user:secret' : null,
+            function (string $url, string $dest, ?string $auth) use ($zipPath, &$sent): void {
+                $sent[$url] = $auth;
+                copy($zipPath, $dest);
+            },
+        );
+
+        $cache->getSourceDir('acme/demo', new Release('1.0.0', '1.0.0.0', 'https://repo.example/a.zip', 'zip', null));
+        $cache->getSourceDir('acme/demo', new Release('1.0.1', '1.0.1.0', 'https://cdn.example/b.zip', 'zip', null));
+
+        self::assertSame(
+            ['https://repo.example/a.zip' => 'user:secret', 'https://cdn.example/b.zip' => null],
+            $sent,
+        );
+    }
+
+    public function testRejectsEntryLargerThanDeclared(): void
+    {
+        $zipPath = $this->makeZip(['bomb.php' => str_repeat("\0", 1_000_000)]);
+        // Forge the declared size in both the local and the central header.
+        $forged = str_replace(pack('V', 1_000_000), pack('V', 10), (string) file_get_contents($zipPath), $count);
+        self::assertSame(2, $count);
+        file_put_contents($zipPath, $forged);
+
+        $this->assertExtractionFails($this->cacheServing($zipPath), 'declared size');
+    }
+
+    public function testRejectsArchiveExceedingExtractedSizeLimit(): void
+    {
+        $zipPath = $this->makeZip(['a.php' => str_repeat('a', 600), 'b.php' => str_repeat('b', 600)]);
+
+        $this->assertExtractionFails($this->cacheServing($zipPath, maxExtractedBytes: 1000), 'byte limit');
+    }
+
+    public function testRejectsArchiveWithTooManyEntries(): void
+    {
+        $zipPath = $this->makeZip(['a.php' => 'a', 'b.php' => 'b', 'c.php' => 'c']);
+
+        $this->assertExtractionFails($this->cacheServing($zipPath, maxEntries: 2), 'entries');
+    }
+
+    public function testRejectsPathTraversal(): void
+    {
+        $zipPath = $this->makeZip(['../../escaped.php' => '<?php', 'ok.php' => '<?php']);
+
+        $this->assertExtractionFails($this->cacheServing($zipPath), 'escapes the archive root');
+        self::assertSame([], glob($this->workDir . '/cache/acme/demo/*.php'));
+    }
+
+    private function assertExtractionFails(ArchiveCache $cache, string $message): void
+    {
+        $release = $this->release('1.0.0');
+        try {
+            $cache->getSourceDir('acme/demo', $release);
+            self::fail('The archive should have been rejected.');
+        } catch (ArchiveException $e) {
+            self::assertStringContainsString($message, $e->getMessage());
+        }
+        $releaseDir = $this->workDir . '/cache/acme/demo/' . $release->normalized;
+        self::assertSame(['.', '..'], scandir($releaseDir), 'a rejected archive must leave nothing behind');
+    }
+
     public function testFailsWithoutZipDist(): void
     {
         $cache = $this->cacheServing('/nonexistent');
@@ -150,15 +218,15 @@ class ArchiveCacheTest extends TestCase
         $cache->getSourceDir('acme/demo', $release);
     }
 
-    private function cacheServing(string $zipPath): ArchiveCache
+    private function cacheServing(string $zipPath, int $maxExtractedBytes = 1_000_000, int $maxEntries = 100): ArchiveCache
     {
         return new ArchiveCache(
             $this->workDir . '/cache',
             httpDownload: function (string $url, string $dest) use ($zipPath): void {
-                if (!copy($zipPath, $dest)) {
-                    throw new \RuntimeException('copy failed');
-                }
+                copy($zipPath, $dest);
             },
+            maxExtractedBytes: $maxExtractedBytes,
+            maxEntries: $maxEntries,
         );
     }
 

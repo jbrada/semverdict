@@ -23,6 +23,9 @@ class RepositoryClient
      */
     private const MAX_INDEX_BYTES = 33_554_432; // 32 MiB
 
+    /** Bound for every other metadata document (per-package files, v1 includes). */
+    private const MAX_METADATA_BYTES = 67_108_864; // 64 MiB
+
     /** @var array<string, Release[]> */
     private array $releaseCache = [];
 
@@ -201,7 +204,7 @@ class RepositoryClient
     /**
      * @return array<string, mixed>
      */
-    private function fetchJson(string $url, string $what, ?int $maxBytes = null): array
+    private function fetchJson(string $url, string $what, int $maxBytes = self::MAX_METADATA_BYTES): array
     {
         try {
             $body = ($this->httpGet)($url, $this->basicAuth, $maxBytes);

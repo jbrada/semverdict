@@ -14,13 +14,27 @@ class ArchiveCache
 {
     private const MARKER_FILE = '.complete';
 
-    /** @var callable(string, string, ?string): void */
+    /** Far above any real module, low enough that a hostile package cannot fill the disk. */
+    private const MAX_ARCHIVE_BYTES = 536_870_912; // 512 MiB
+    private const MAX_EXTRACTED_BYTES = 2_147_483_648; // 2 GiB
+    private const MAX_ENTRIES = 200_000;
+
+    /** @var callable(string, string, ?string, ?int): void */
     private $httpDownload;
 
+    /**
+     * @param (\Closure(string): ?string)|null $authFor resolves the "user:pass" credentials for a
+     *                                                  dist URL. Dist URLs come from repository
+     *                                                  metadata and may name any host, so the
+     *                                                  repository's own credentials must not be
+     *                                                  attached to them unconditionally.
+     */
     public function __construct(
         private readonly string $cacheDir,
-        private readonly ?string $basicAuth = null,
+        private readonly ?\Closure $authFor = null,
         ?callable $httpDownload = null,
+        private readonly int $maxExtractedBytes = self::MAX_EXTRACTED_BYTES,
+        private readonly int $maxEntries = self::MAX_ENTRIES,
     ) {
         $this->httpDownload = $httpDownload ?? Http::download(...);
     }
@@ -72,7 +86,8 @@ class ArchiveCache
         $stagingDir = $releaseDir . '/.staging';
 
         try {
-            ($this->httpDownload)($release->distUrl, $zipPath, $this->basicAuth);
+            $auth = $this->authFor !== null ? ($this->authFor)($release->distUrl) : null;
+            ($this->httpDownload)($release->distUrl, $zipPath, $auth, self::MAX_ARCHIVE_BYTES);
         } catch (\RuntimeException $e) {
             throw new ArchiveException("Download failed for {$release->version}: {$e->getMessage()}", previous: $e);
         }
@@ -85,14 +100,16 @@ class ArchiveCache
             $zip->close();
             throw new ArchiveException("Cannot create extraction directory {$stagingDir}.");
         }
-        if (!$zip->extractTo($stagingDir)) {
-            $zip->close();
+        try {
+            $this->extract($zip, $stagingDir);
+        } catch (ArchiveException $e) {
             Dir::remove($stagingDir);
-            throw new ArchiveException("Cannot extract zip archive for {$release->version}.");
-        }
-        $zip->close();
-        if (is_file($zipPath)) {
-            @unlink($zipPath);
+            throw new ArchiveException("Cannot extract zip archive for {$release->version}: {$e->getMessage()}", previous: $e);
+        } finally {
+            $zip->close();
+            if (is_file($zipPath)) {
+                @unlink($zipPath);
+            }
         }
         if (!@rename($stagingDir, $extractDir)) {
             Dir::remove($stagingDir);
@@ -110,6 +127,76 @@ class ArchiveCache
         }
 
         return $root;
+    }
+
+    /**
+     * Extracts entry by entry instead of using ZipArchive::extractTo(), which
+     * trusts the sizes declared in the archive: a forged entry declaring a few
+     * bytes can inflate to gigabytes. Here no entry may exceed its declared
+     * size, and the declared sizes together may not exceed the limit.
+     *
+     * Symlink entries are written as regular files, never as links.
+     *
+     * @throws ArchiveException
+     */
+    private function extract(ZipArchive $zip, string $destDir): void
+    {
+        if ($zip->numFiles > $this->maxEntries) {
+            throw new ArchiveException("more than {$this->maxEntries} entries.");
+        }
+
+        $total = 0;
+        for ($i = 0; $i < $zip->numFiles; ++$i) {
+            $stat = $zip->statIndex($i);
+            if ($stat === false) {
+                throw new ArchiveException("unreadable entry #{$i}.");
+            }
+            $name = $stat['name'];
+            $size = $stat['size'];
+            $total += $size;
+            if ($size < 0 || $total > $this->maxExtractedBytes) {
+                throw new ArchiveException("extracted size exceeds the {$this->maxExtractedBytes} byte limit.");
+            }
+
+            $segments = array_filter(explode('/', $name), static fn (string $s): bool => $s !== '' && $s !== '.');
+            if (in_array('..', $segments, true)) {
+                throw new ArchiveException("entry escapes the archive root: {$name}");
+            }
+            if ($segments === []) {
+                continue;
+            }
+
+            $target = $destDir . '/' . implode('/', $segments);
+            $isDir = str_ends_with($name, '/');
+            if (!$this->makeDir($isDir ? $target : dirname($target))) {
+                throw new ArchiveException("cannot create a directory for {$name}.");
+            }
+            if (!$isDir) {
+                $this->extractEntry($zip, $i, $name, $size, $target);
+            }
+        }
+    }
+
+    /**
+     * @throws ArchiveException
+     */
+    private function extractEntry(ZipArchive $zip, int $index, string $name, int $size, string $target): void
+    {
+        $source = @$zip->getStreamIndex($index);
+        if ($source === false) {
+            throw new ArchiveException("cannot read {$name}.");
+        }
+        $dest = @fopen($target, 'wb');
+        if ($dest === false) {
+            fclose($source);
+            throw new ArchiveException("cannot write {$name}.");
+        }
+
+        $copied = @stream_copy_to_stream($source, $dest, $size + 1);
+        fclose($source);
+        if (!fclose($dest) || $copied !== $size) {
+            throw new ArchiveException("{$name} is corrupt or does not match its declared size.");
+        }
     }
 
     private function makeDir(string $dir): bool

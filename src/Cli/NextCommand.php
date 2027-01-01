@@ -10,6 +10,7 @@ use Jbrada\Semverdict\Audit\BumpLevel;
 use Jbrada\Semverdict\Git\GitException;
 use Jbrada\Semverdict\Git\GitWorkingCopy;
 use Jbrada\Semverdict\Support\Dir;
+use Jbrada\Semverdict\Support\Text;
 use Jbrada\Semverdict\Tag\TagSuggester;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -63,6 +64,10 @@ class NextCommand extends Command
 
             $stderr->writeln("Comparing the working tree against {$baseline}…", OutputInterface::VERBOSITY_NORMAL);
             $tempDir = sys_get_temp_dir() . '/semverdict-next-' . bin2hex(random_bytes(6));
+            // The shared temp dir is world-readable; the source being analyzed may not be.
+            if (!mkdir($tempDir, 0700)) {
+                throw new GitException("Cannot create directory {$tempDir}.");
+            }
             try {
                 $beforeDir = $git->exportTag($baseline, $tempDir . '/before');
                 $afterDir = $tempDir . '/after';
@@ -72,14 +77,14 @@ class NextCommand extends Command
                 Dir::remove($tempDir);
             }
         } catch (GitException $e) {
-            $output->writeln("<error>{$e->getMessage()}</error>");
+            $output->writeln('<error>' . Text::forConsole($e->getMessage()) . '</error>');
 
             return self::EXIT_FATAL;
         }
 
         $required = $analysis->requiredLevel;
         if ($analysis->failed || $required === null) {
-            $output->writeln('<error>Analysis failed: ' . ($analysis->error ?? 'unknown error') . '</error>');
+            $output->writeln('<error>Analysis failed: ' . Text::forConsole($analysis->error ?? 'unknown error') . '</error>');
 
             return self::EXIT_FATAL;
         }
@@ -97,8 +102,8 @@ class NextCommand extends Command
                     'notes' => $suggestion->notes,
                     'changes' => $analysis->changes,
                 ],
-                JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
-            ));
+                JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
+            ), OutputInterface::OUTPUT_RAW);
 
             return self::EXIT_OK;
         }
@@ -188,9 +193,9 @@ class NextCommand extends Command
                     '  %-5s %-9s %s %s — %s (%s)',
                     strtoupper($change['level']),
                     $change['context'],
-                    $change['location'],
-                    $change['target'],
-                    $change['reason'],
+                    Text::forConsole($change['location']),
+                    Text::forConsole($change['target']),
+                    Text::forConsole($change['reason']),
                     $change['code'],
                 ));
             }

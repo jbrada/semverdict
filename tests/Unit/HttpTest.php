@@ -52,6 +52,23 @@ class HttpTest extends TestCase
         Http::get('file:///etc/passwd');
     }
 
+    public function testRefusesCredentialsOverPlainHttp(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('unencrypted');
+        Http::get('http://repo.invalid/packages.json', 'user:secret');
+    }
+
+    public function testCredentialsAreAllowedOverTlsAndLoopback(): void
+    {
+        self::assertTrue(Http::isSafeForCredentials('https://repo.example/x'));
+        self::assertTrue(Http::isSafeForCredentials('http://127.0.0.1:8080/x'));
+        self::assertTrue(Http::isSafeForCredentials('http://localhost/x'));
+        self::assertFalse(Http::isSafeForCredentials('http://repo.example/x'));
+        self::assertFalse(Http::isSafeForCredentials('http://localhost.evil.example/x'));
+        self::assertFalse(Http::isSafeForCredentials('http://localhost@evil.example/x'));
+    }
+
     public function testSameOriginComparesSchemeHostAndPort(): void
     {
         self::assertTrue(Http::sameOrigin('https://a.test/x', 'https://a.test/y'));
