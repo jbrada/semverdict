@@ -1,11 +1,12 @@
 # Build stage: resolve dependencies with the official composer image (ships git,
 # needed because magento/magento-semver is installed from a VCS repository).
-FROM composer:2 AS vendor
+# Base images are pinned by digest so a build is reproducible; Dependabot bumps them.
+FROM composer:2@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e AS vendor
 WORKDIR /app
 COPY composer.json composer.lock ./
 RUN composer install --no-dev --prefer-dist --no-interaction --no-progress
 
-FROM php:8.5-cli-alpine
+FROM php:8.5-cli-alpine@sha256:1b48ad5ea01c402dc18f76243b8ff161212da7f344c4ebedef710a7d07961a13
 RUN apk add --no-cache libzip git \
     && apk add --no-cache --virtual .build-deps libzip-dev \
     && docker-php-ext-install zip \
@@ -28,6 +29,8 @@ RUN printf 'memory_limit=${PHP_MEMORY_LIMIT}\n' > /usr/local/etc/php/conf.d/zz-m
 
 # Run audits from /audit so the default archive cache (./.semverdict-cache)
 # lands in a directory the user can bind-mount to persist it between runs.
+# World-writable (sticky, like /tmp) so `docker run --user` works without a mount.
+RUN mkdir -m 1777 /audit
 WORKDIR /audit
 
 ENTRYPOINT ["php", "/app/bin/semverdict"]
