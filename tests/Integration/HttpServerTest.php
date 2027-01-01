@@ -114,6 +114,24 @@ class HttpServerTest extends TestCase
         }
     }
 
+    public function testDownloadEnforcesSizeLimit(): void
+    {
+        $dest = tempnam(sys_get_temp_dir(), 'semverdict-dl');
+
+        // "auth=none" is 9 bytes: exactly at the limit passes, one over fails.
+        Http::download(self::$originA . '/ok', $dest, maxBytes: 9);
+        self::assertSame('auth=none', file_get_contents($dest));
+
+        try {
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('exceeds the 8 byte limit');
+            Http::download(self::$originA . '/ok', $dest, maxBytes: 8);
+        } finally {
+            self::assertFileDoesNotExist($dest);
+            @unlink($dest);
+        }
+    }
+
     public function testDownloadWritesCompleteBody(): void
     {
         $dest = tempnam(sys_get_temp_dir(), 'semverdict-dl');

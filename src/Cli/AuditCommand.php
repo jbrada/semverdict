@@ -12,7 +12,9 @@ use Jbrada\Semverdict\Report\JsonReporter;
 use Jbrada\Semverdict\Repository\Release;
 use Jbrada\Semverdict\Repository\RepositoryClient;
 use Jbrada\Semverdict\Repository\RepositoryException;
+use Jbrada\Semverdict\Support\Http;
 use Jbrada\Semverdict\Support\PackageName;
+use Jbrada\Semverdict\Support\Text;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
@@ -51,7 +53,7 @@ class AuditCommand extends Command
         $packageInput = $input->getArgument('package');
         $package = strtolower(is_string($packageInput) ? $packageInput : '');
         if (!PackageName::isValid($package)) {
-            $output->writeln("<error>Invalid package name: {$package}</error>");
+            $output->writeln('<error>Invalid package name: ' . Text::forConsole($package) . '</error>');
 
             return self::EXIT_FATAL;
         }
@@ -68,9 +70,13 @@ class AuditCommand extends Command
             return self::EXIT_FATAL;
         }
 
+        $repo = self::stringOption($input, 'repo') ?? 'https://repo.packagist.org';
         $auditor = new Auditor(
-            new RepositoryClient(self::stringOption($input, 'repo') ?? 'https://repo.packagist.org', $auth),
-            new ArchiveCache(self::stringOption($input, 'cache-dir') ?? getcwd() . '/.semverdict-cache', $auth),
+            new RepositoryClient($repo, $auth),
+            new ArchiveCache(
+                self::stringOption($input, 'cache-dir') ?? getcwd() . '/.semverdict-cache',
+                static fn (string $url): ?string => Http::sameOrigin($repo, $url) ? $auth : null,
+            ),
             EngineOptions::engine($policy),
         );
 
@@ -82,13 +88,13 @@ class AuditCommand extends Command
         );
 
         $progress = function (int $current, int $total, Release $from, Release $to) use ($stderr): void {
-            $stderr->writeln("[{$current}/{$total}] {$from->version} → {$to->version}", OutputInterface::VERBOSITY_NORMAL);
+            $stderr->writeln("[{$current}/{$total}] " . Text::forConsole("{$from->version} → {$to->version}"), OutputInterface::VERBOSITY_NORMAL);
         };
 
         try {
             $report = $auditor->audit($package, $options, $progress);
         } catch (RepositoryException $e) {
-            $stderr->writeln("<error>{$e->getMessage()}</error>");
+            $stderr->writeln('<error>' . Text::forConsole($e->getMessage()) . '</error>');
 
             return self::EXIT_FATAL;
         }

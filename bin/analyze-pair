@@ -253,7 +253,7 @@ try {
 
     echo json_encode(
         ['level' => $level, 'levelName' => $levelNames[$level] ?? (string) $level, 'changes' => $changes],
-        JSON_UNESCAPED_SLASHES,
+        JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
     );
 } catch (Throwable $e) {
     fwrite(STDERR, get_class($e) . ': ' . $e->getMessage() . "\n");

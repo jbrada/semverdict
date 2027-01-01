@@ -13,6 +13,7 @@ use Jbrada\Semverdict\Project\ProjectException;
 use Jbrada\Semverdict\Repository\Release;
 use Jbrada\Semverdict\Repository\RepositoryClient;
 use Jbrada\Semverdict\Repository\RepositoryException;
+use Jbrada\Semverdict\Support\Text;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Helper\Table;
@@ -88,13 +89,13 @@ class AuditProjectCommand extends Command
         $auditorFor = function (string $repo) use (&$auditors, $clientFor, $project, $cacheDir, $policy): Auditor {
             return $auditors[$repo] ??= new Auditor(
                 $clientFor($repo),
-                new ArchiveCache($cacheDir, $project->authFor($repo)),
+                new ArchiveCache($cacheDir, $project->authFor(...)),
                 EngineOptions::engine($policy),
             );
         };
 
         $progress = function (int $current, int $total, Release $from, Release $to) use ($stderr): void {
-            $stderr->writeln("  [{$current}/{$total}] {$from->version} → {$to->version}", OutputInterface::VERBOSITY_VERBOSE);
+            $stderr->writeln("  [{$current}/{$total}] " . Text::forConsole("{$from->version} → {$to->version}"), OutputInterface::VERBOSITY_VERBOSE);
         };
 
         /** @var array<string, string> $vendorRepoHint vendor prefix -> repo that served it */
@@ -196,7 +197,7 @@ class AuditProjectCommand extends Command
                     '<comment>— not audited</comment>',
                     '',
                     '',
-                    trim($source . ' ' . $this->shortError($row['error'])),
+                    trim($source . ' ' . Text::forConsole($this->shortError($row['error']))),
                 ]);
                 continue;
             }
@@ -250,7 +251,7 @@ class AuditProjectCommand extends Command
                 'violations' => $violations,
                 'unresolved' => $unresolved,
             ],
-        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), OutputInterface::OUTPUT_RAW);
     }
 
     private function shortError(?string $error): string

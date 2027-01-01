@@ -84,7 +84,7 @@ Example output:
 | `--include-prereleases` | Include alpha/beta/RC releases (dev versions are always skipped). |
 | `--limit=N` | Audit only the N most recent version pairs. |
 | `--repo=URL` | Composer repository base URL (default `https://repo.packagist.org`). |
-| `--auth=user:pass` | HTTP basic auth for `--repo` (e.g. repo.magento.com keys). Credentials are sent only to the repository's origin — they are dropped when a download redirects to another host (e.g. a CDN). |
+| `--auth=user:pass` | HTTP basic auth for `--repo` (e.g. repo.magento.com keys). Credentials are sent only to the repository's origin — never to a release archive hosted elsewhere, and they are dropped when a download redirects to another host (e.g. a CDN). They are refused over plain `http://` (except to localhost). |
 | `--cache-dir=PATH` | Where release archives are cached (default `./.semverdict-cache`). |
 | `--report-types=a,b` | Restrict the analyzed surfaces (`api`, `all`, `dbSchema`, `diXml`, `layout`, `systemXml`, `xsd`, `less`, `et_schema`, `mftf`); unknown values are rejected. Under `--policy=strict`, `api`/`all` select the strict PHP analyzer. |
 | `--policy=magento\|strict` | `magento` (default): only `@api` PHP is a contract, non-API PHP changes dampen to PATCH. `strict`: every public/protected PHP signature is a contract — Magento's severity mapping applied to all code without the `@api` dampening (XML surfaces are judged identically in both policies). Known blind spot: the PHP analyzer does not inspect return types. |
@@ -210,6 +210,20 @@ The engine sits behind `Engine\EngineInterface`, so a second opinion (e.g.
 `magento/magento-semver` is not published on Packagist; it is installed from GitHub via
 a composer VCS repository, pinned to a develop commit (`13.0.0-beta10` — the only line
 that supports PHP 8.4).
+
+## Security
+
+Packages under audit are untrusted input. Their code is only parsed, never included or
+executed, and archives are size-limited while downloading and extracting. When auditing
+packages you have no reason to trust, drop the container's privileges as well:
+
+```bash
+docker run --rm --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges \
+  --memory 2g --pids-limit 256 jbrada/semverdict audit vendor/module
+```
+
+`semverdict next` runs `git` in the working copy you point it at, and git honours that
+repository's own configuration — only run it on checkouts you trust.
 
 ## Tests
 

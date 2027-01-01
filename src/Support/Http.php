@@ -63,10 +63,13 @@ class Http
     /**
      * Streams a URL to a local file without buffering the whole body in memory.
      *
-     * @throws RuntimeException on any HTTP or transport failure, or when the
-     *                          received size does not match the Content-Length header
+     * @param int|null $maxBytes abort once the body exceeds this size
+     *
+     * @throws RuntimeException on any HTTP or transport failure, when the body exceeds
+     *                          $maxBytes, or when the received size does not match the
+     *                          Content-Length header
      */
-    public static function download(string $url, string $destPath, ?string $basicAuth = null): void
+    public static function download(string $url, string $destPath, ?string $basicAuth = null, ?int $maxBytes = null): void
     {
         [$source, $headers] = self::open($url, $basicAuth);
 
@@ -76,9 +79,15 @@ class Http
             throw new RuntimeException("Cannot open {$destPath} for writing.");
         }
 
-        $copied = stream_copy_to_stream($source, $dest);
+        // One byte past the limit is enough to tell "exactly at" from "over".
+        $copied = stream_copy_to_stream($source, $dest, $maxBytes !== null ? $maxBytes + 1 : null);
         fclose($source);
         $flushed = fclose($dest);
+
+        if ($maxBytes !== null && $copied !== false && $copied > $maxBytes) {
+            @unlink($destPath);
+            throw new RuntimeException(sprintf('Response from %s exceeds the %d byte limit.', $url, $maxBytes));
+        }
 
         $expected = self::headerValue($headers, 'Content-Length');
         if ($copied === false || !$flushed || ($expected !== null && $copied !== (int) $expected)) {
@@ -104,6 +113,9 @@ class Http
             // (a hostile repo must not be able to point at file:// or phar:// paths).
             if (!preg_match('#^https?://#i', $url)) {
                 throw new RuntimeException("Refusing non-HTTP(S) URL: {$url}");
+            }
+            if ($auth !== null && !self::isSafeForCredentials($url)) {
+                throw new RuntimeException("Refusing to send credentials over unencrypted HTTP: {$url}");
             }
             error_clear_last();
             $stream = @fopen($url, 'rb', false, self::createContext($auth));
@@ -220,8 +232,21 @@ class Http
     }
 
     /**
+     * Credentials may only travel over TLS, or to the local machine.
+     *
      * @internal public for unit testing only
      */
+    public static function isSafeForCredentials(string $url): bool
+    {
+        $parts = parse_url($url);
+        if ($parts === false) {
+            return false;
+        }
+
+        return strtolower($parts['scheme'] ?? '') === 'https'
+            || in_array(strtolower($parts['host'] ?? ''), ['localhost', '127.0.0.1', '[::1]'], true);
+    }
+
     public static function sameOrigin(string $a, string $b): bool
     {
         $partsA = parse_url($a);

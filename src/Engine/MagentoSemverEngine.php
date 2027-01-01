@@ -37,6 +37,8 @@ class MagentoSemverEngine implements EngineInterface
                 $this->excludesPath,
                 $this->policy,
             ],
+            // The worker parses untrusted code and needs no credentials.
+            env: ['COMPOSER_AUTH' => false],
             timeout: $this->timeoutSeconds,
         );
 
